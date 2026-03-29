@@ -1,0 +1,39 @@
+---
+# =============================================================================
+# global/hosts.yaml
+# 用途：叢集節點 Inventory 定義
+# 產生/維護者：CI 人員
+# 何時更新：節點上下線或 IP 異動時
+# =============================================================================
+
+all:
+  vars:
+    ansible_user: deploy
+    ansible_ssh_private_key_file: ~/.ssh/cluster_deploy_key
+    ansible_python_interpreter: /usr/bin/python3
+
+  children:
+
+    # storage 服務節點群組
+    storage_nodes:
+      hosts:
+        storage-01:
+          ansible_host: 192.168.10.11
+        storage-02:
+          ansible_host: 192.168.10.12
+        storage-03:
+          ansible_host: 192.168.10.13
+
+    # fixo-web 服務節點群組
+    fixo_web_nodes:
+      hosts:
+        web-01:
+          ansible_host: 192.168.10.21
+        web-02:
+          ansible_host: 192.168.10.22
+
+    # 所有服務節點（供全域任務使用）
+    cluster_nodes:
+      children:
+        storage_nodes:
+        fixo_web_nodes:

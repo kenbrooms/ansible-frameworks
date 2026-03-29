@@ -1,0 +1,139 @@
+---
+# =============================================================================
+# {service_name}/rollback.yaml
+# 用途：將 {service_name} 回復至上一個版本（./version.prev 記錄的版本）
+# 產生/維護者：各專案發佈人員
+# 何時更新：必要時（通常不需修改此框架）
+# 輸入：
+#   - ./version.prev         前一版本號（由 upgrade.yaml 在升級前自動備份）
+#   - ./config/config.yaml   服務設定
+#   - global/variables.yaml  全域設定
+# 輸出：服務回復至前一版本運行
+#
+# 實作要點：
+#   SRP    — 此 playbook 只負責 rollback {service_name}
+#   冪等性 — 若已是前一版本則跳過
+# =============================================================================
+
+- name: "[{service_name}] Rollback"
+  hosts: "{{ service_hosts }}"
+  gather_facts: true
+  any_errors_fatal: true
+
+  vars_files:
+    - "{{ playbook_dir }}/../global/variables.yaml"
+    - "{{ playbook_dir }}/config/config.yaml"
+
+  vars:
+    prev_version_file: "{{ playbook_dir }}/version.prev"
+    rollback_version: >-
+      {{ lookup('file', prev_version_file, errors='ignore') | default('') | trim }}
+    image_full: "{{ harbor_hub_ip }}/{{ service_image_name }}:{{ rollback_version }}"
+
+  # ---------------------------------------------------------------------------
+  # Pre-tasks：前置檢查
+  # ---------------------------------------------------------------------------
+  pre_tasks:
+    - name: "Pre-check | 確認 version.prev 存在"
+      ansible.builtin.assert:
+        that:
+          - rollback_version | length > 0
+          - rollback_version != "unknown"
+        fail_msg: >
+          找不到前一版本資訊（{{ prev_version_file }}）。
+          請確認升級前有執行 upgrade.yaml 以備份版本號。
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Pre-check | 確認目標節點可連線"
+      ansible.builtin.ping:
+
+    - name: "Pre-check | 取得目前運行版本"
+      ansible.builtin.shell: |
+        docker inspect --format '{{ '{{' }}.Config.Image{{ '}}' }}' {{ service_container_name }} 2>/dev/null \
+          | grep -oP ':\K[^:]+$' || echo "not_running"
+      register: current_version
+      changed_when: false
+      failed_when: false
+
+    - name: "Pre-check | 若已是前一版本則跳過"
+      ansible.builtin.meta: end_play
+      when: rollback_version in (current_version.stdout | default(''))
+
+  # ---------------------------------------------------------------------------
+  # Tasks：Rollback 主流程
+  # ---------------------------------------------------------------------------
+  tasks:
+    # Step 1: 確認前一版 image 已存在（不重新 pull，速度更快）
+    - name: "Step 1 | 確認前一版 image 存在: {{ image_full }}"
+      community.docker.docker_image_info:
+        name: "{{ image_full }}"
+      register: prev_image_info
+
+    # 若 image 不存在本地則重新 pull
+    - name: "Step 1b | 前一版 image 不存在，重新 Pull"
+      community.docker.docker_image:
+        name: "{{ harbor_hub_ip }}/{{ service_image_name }}"
+        tag: "{{ rollback_version }}"
+        source: pull
+      register: repull_result
+      retries: "{{ image_pull_retries }}"
+      delay: "{{ image_pull_delay }}"
+      until: repull_result is not failed
+      when: prev_image_info.images | length == 0
+
+    # Step 2: 停止目前版本容器
+    - name: "Step 2 | 停止目前容器"
+      community.docker.docker_container:
+        name: "{{ service_container_name }}"
+        state: stopped
+        stop_timeout: "{{ service_stop_timeout }}"
+      failed_when: false
+
+    # Step 3: 啟動前一版本容器
+    - name: "Step 3 | 啟動前一版本容器: {{ rollback_version }}"
+      community.docker.docker_container:
+        name: "{{ service_container_name }}"
+        image: "{{ image_full }}"
+        state: started
+        restart_policy: unless-stopped
+        env: "{{ container_env }}"
+        volumes: "{{ container_volumes }}"
+        ports: "{{ container_ports }}"
+
+    # Step 4: 健康檢查
+    - name: "Step 4 | 等待服務健康"
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ service_port }}/{{ service_health_endpoint }}"
+        method: GET
+        status_code: 200
+        timeout: "{{ health_check_timeout }}"
+      register: health_result
+      retries: "{{ health_check_retries }}"
+      delay: "{{ health_check_delay }}"
+      until: health_result.status == 200
+
+  # ---------------------------------------------------------------------------
+  # Post-tasks
+  # ---------------------------------------------------------------------------
+  post_tasks:
+    - name: "Post | 更新版本檔至前一版本"
+      ansible.builtin.copy:
+        content: "{{ rollback_version }}\n"
+        dest: "{{ playbook_dir }}/version"
+        mode: "0644"
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Post | 清除 version.prev（避免重複 rollback 至錯誤版本）"
+      ansible.builtin.file:
+        path: "{{ prev_version_file }}"
+        state: absent
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Post | Rollback 完成確認"
+      ansible.builtin.debug:
+        msg: >
+          [{{ service_name }}] Rollback 完成：
+          {{ current_version.stdout | default('unknown') }} → {{ rollback_version }}

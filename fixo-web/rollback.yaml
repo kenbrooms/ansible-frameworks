@@ -1,0 +1,105 @@
+---
+# fixo-web/rollback.yaml — fixo-web 服務 Rollback
+
+- name: "[fixo-web] Rollback"
+  hosts: "{{ service_hosts }}"
+  gather_facts: true
+  any_errors_fatal: true
+
+  vars_files:
+    - "{{ playbook_dir }}/../global/variables.yaml"
+    - "{{ playbook_dir }}/config/config.yaml"
+
+  vars:
+    prev_version_file: "{{ playbook_dir }}/version.prev"
+    rollback_version: "{{ lookup('file', prev_version_file, errors='ignore') | default('') | trim }}"
+    image_full: "{{ harbor_hub_ip }}/{{ service_image_name }}:{{ rollback_version }}"
+
+  pre_tasks:
+    - name: "Pre-check | 確認 version.prev 存在"
+      ansible.builtin.assert:
+        that:
+          - rollback_version | length > 0
+          - rollback_version != "unknown"
+        fail_msg: "找不到前一版本（{{ prev_version_file }}）"
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Pre-check | 確認節點可連線"
+      ansible.builtin.ping:
+
+    - name: "Pre-check | 取得目前運行版本"
+      ansible.builtin.shell: |
+        docker inspect --format '{{ '{{' }}.Config.Image{{ '}}' }}' {{ service_container_name }} 2>/dev/null \
+          | grep -oP ':\K[^:]+$' || echo "not_running"
+      register: current_version
+      changed_when: false
+      failed_when: false
+
+    - name: "Pre-check | 若已是前一版本則跳過"
+      ansible.builtin.meta: end_play
+      when: rollback_version in (current_version.stdout | default(''))
+
+  tasks:
+    - name: "Step 1 | 確認前一版 image 存在"
+      community.docker.docker_image_info:
+        name: "{{ image_full }}"
+      register: prev_image_info
+
+    - name: "Step 1b | 前一版 image 不存在，重新 Pull"
+      community.docker.docker_image:
+        name: "{{ harbor_hub_ip }}/{{ service_image_name }}"
+        tag: "{{ rollback_version }}"
+        source: pull
+      retries: "{{ image_pull_retries }}"
+      delay: "{{ image_pull_delay }}"
+      when: prev_image_info.images | length == 0
+
+    - name: "Step 2 | 停止目前容器"
+      community.docker.docker_container:
+        name: "{{ service_container_name }}"
+        state: stopped
+        stop_timeout: "{{ service_stop_timeout }}"
+      failed_when: false
+
+    - name: "Step 3 | 啟動前一版本容器"
+      community.docker.docker_container:
+        name: "{{ service_container_name }}"
+        image: "{{ image_full }}"
+        state: started
+        restart_policy: unless-stopped
+        env: "{{ container_env }}"
+        volumes: "{{ container_volumes }}"
+        ports: "{{ container_ports }}"
+        memory: "{{ web_max_memory }}"
+
+    - name: "Step 4 | 等待 Web 服務健康"
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ service_port }}/{{ service_health_endpoint }}"
+        method: GET
+        status_code: 200
+        timeout: "{{ health_check_timeout }}"
+      register: health_result
+      retries: "{{ health_check_retries }}"
+      delay: "{{ health_check_delay }}"
+      until: health_result.status == 200
+
+  post_tasks:
+    - name: "Post | 更新版本檔"
+      ansible.builtin.copy:
+        content: "{{ rollback_version }}\n"
+        dest: "{{ playbook_dir }}/version"
+        mode: "0644"
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Post | 清除 version.prev"
+      ansible.builtin.file:
+        path: "{{ prev_version_file }}"
+        state: absent
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Post | Rollback 完成"
+      ansible.builtin.debug:
+        msg: "[fixo-web] {{ inventory_hostname }} Rollback 完成：{{ current_version.stdout | default('unknown') }} → {{ rollback_version }}"

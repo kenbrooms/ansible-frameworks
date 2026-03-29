@@ -1,0 +1,19 @@
+# Release Notes — {service_name}
+
+- **Release date**: YYYY-MM-DD
+- **Version**: 0.0.0
+- **Owner**: {team_name}
+- **Scope**: {service_name}
+
+## Changes
+### Added
+-
+
+### Changed
+-
+
+### Fixed
+-
+
+## Rollback
+- 執行 `./run.sh rollback --service={service_name}`

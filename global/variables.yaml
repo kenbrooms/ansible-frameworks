@@ -1,0 +1,30 @@
+---
+# =============================================================================
+# global/variables.yaml
+# 用途：全域變數定義，供所有服務 playbook 引用
+# 產生/維護者：CI 人員
+# 何時更新：新增全域設定或環境異動時
+# =============================================================================
+
+# --- Harbor Image Registry ---
+harbor_hub_ip: "192.168.1.100:5000"
+harbor_project: "cluster-services"
+
+# --- 部署使用者 ---
+deploy_user: "deploy"
+deploy_log_dir: "/var/log/deployments"
+
+# --- 健康檢查設定 ---
+health_check_retries: 5          # 最多重試次數
+health_check_delay: 10           # 每次重試間隔（秒）
+health_check_timeout: 30         # 單次請求 timeout（秒）
+
+# --- Image Pull 設定 ---
+image_pull_retries: 3            # Pull 失敗最多重試次數（自癒性）
+image_pull_delay: 15             # Pull 重試間隔（秒）
+
+# --- 服務停止等待 ---
+service_stop_timeout: 60         # 等待服務優雅關閉的秒數
+
+# --- 叢集 Domain ---
+cluster_domain: "cluster.local"

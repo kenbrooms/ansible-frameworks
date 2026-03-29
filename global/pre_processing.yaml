@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# global/pre_processing.yaml
+# 用途：升級前置流程。在所有服務 upgrade 開始前執行。
+#       適合放：流量切換、優雅關閉前置服務、備份、通知監控系統等。
+# 產生/維護者：CI 人員或各專案發佈人員
+# 實作要點：
+#   - 每個 import_playbook 只做一件事（SRP）
+#   - 此層只做跨服務協調，單一服務自身的前置處理放在各服務 upgrade.yaml 的 pre_tasks
+# =============================================================================
+
+# 範例 1：升級前先停止接受新流量（若有 Load Balancer 控制腳本）
+# - name: "[Pre] Drain traffic from cluster"
+#   ansible.builtin.import_playbook: "{{ playbook_dir }}/../fixo-web/drain.yaml"
+
+# 範例 2：升級前停止 web 層，避免 storage 升級期間寫入衝突
+# - name: "[Pre] Stop fixo-web before storage upgrade"
+#   ansible.builtin.import_playbook: "{{ playbook_dir }}/../fixo-web/stop.yaml"
+#   vars:
+#     graceful_timeout: 30
+
+# 範例 3：通知監控系統進入維護模式（避免誤報警）
+# - name: "[Pre] Set monitoring to maintenance mode"
+#   ansible.builtin.import_playbook: "{{ playbook_dir }}/notify_maintenance.yaml"
+#   vars:
+#     maintenance_action: start
+#     maintenance_duration_minutes: 30
+
+# --- 預設：無前置動作（各團隊依需求取消上方註解） ---
+- name: "[Pre-processing] Placeholder"
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: "Pre-processing 確認"
+      ansible.builtin.debug:
+        msg: "Pre-processing 完成，開始服務升級流程。"

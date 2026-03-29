@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# global/post_processing.yaml
+# 用途：升級後置流程。在所有服務 upgrade 完成後執行。
+#       適合放：恢復流量、清理暫存檔、通知監控系統結束維護、發送通知等。
+# 產生/維護者：CI 人員或各專案發佈人員
+# 實作要點：
+#   - 每個 import_playbook 只做一件事（SRP）
+#   - 此層只做跨服務協調，單一服務的後置處理放在各服務 upgrade.yaml 的 post_tasks
+# =============================================================================
+
+# 範例 1：清理各服務暫存檔
+# - name: "[Post] Clean fixo-web temp files"
+#   ansible.builtin.import_playbook: "{{ playbook_dir }}/../fixo-web/clean.yaml"
+
+# 範例 2：恢復 Load Balancer 流量
+# - name: "[Post] Restore traffic to cluster"
+#   ansible.builtin.import_playbook: "{{ playbook_dir }}/../fixo-web/restore_traffic.yaml"
+
+# 範例 3：通知監控系統結束維護模式
+# - name: "[Post] End monitoring maintenance mode"
+#   ansible.builtin.import_playbook: "{{ playbook_dir }}/notify_maintenance.yaml"
+#   vars:
+#     maintenance_action: end
+
+# 範例 4：升級完成後清理舊版 Docker image（節省磁碟空間）
+# - name: "[Post] Prune old images on all nodes"
+#   ansible.builtin.import_playbook: "{{ playbook_dir }}/prune_old_images.yaml"
+
+# --- 預設：無後置動作（各團隊依需求取消上方註解） ---
+- name: "[Post-processing] Placeholder"
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: "Post-processing 確認"
+      ansible.builtin.debug:
+        msg: "Post-processing 完成，本次升級全部結束。"

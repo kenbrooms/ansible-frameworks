@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# {service_name}/configure_tasks.yaml
+# 用途：設定套用的 tasks 定義，供 upgrade.yaml 以 include_tasks 呼叫
+#       與 configure.yaml 共享設定邏輯（DRY原則）
+# 注意：此為 tasks 檔案，非 playbook，不可直接執行
+# =============================================================================
+
+- name: "Config | 確認設定目錄存在"
+  ansible.builtin.file:
+    path: "{{ config_dest_dir }}"
+    state: directory
+    mode: "0755"
+    owner: "{{ deploy_user }}"
+  become: true
+
+- name: "Config | 部署 config.yaml 至節點"
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/config/config.yaml"
+    dest: "{{ config_dest_dir }}/config.yaml"
+    owner: "{{ deploy_user }}"
+    mode: "0640"
+  become: true
+
+# 範例：template 設定檔
+# - name: "Config | 部署 app.conf.j2"
+#   ansible.builtin.template:
+#     src: "{{ playbook_dir }}/config/app.conf.j2"
+#     dest: "{{ config_dest_dir }}/app.conf"
+#     owner: "{{ deploy_user }}"
+#     mode: "0640"
+#   become: true

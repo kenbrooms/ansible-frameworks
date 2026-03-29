@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# {service_name}/config/config.yaml
+# 用途：服務專屬變數設定，覆蓋或補充 global/variables.yaml 的設定
+# 產生/維護者：各專案發佈人員
+# 何時更新：每次發佈（有設定異動時）
+# 輸入：無
+# 輸出：供 upgrade.yaml / rollback.yaml / configure.yaml 使用的變數
+# =============================================================================
+
+# --- 服務基本設定 ---
+service_name: "{service_name}"                           # 服務名稱（必填，替換此欄位）
+service_container_name: "{service_name}"                 # Docker container 名稱
+service_image_name: "{harbor_project}/{service_name}"    # Harbor image 路徑（不含 tag）
+service_port: 8080                                       # 服務對外 Port
+service_health_endpoint: "health"                        # 健康檢查 HTTP 路徑（e.g., health, api/ping）
+
+# --- 主機群組（對應 global/hosts.yaml 的 group 名稱）---
+service_hosts: "{service_name}_nodes"                    # 必填，替換為實際 inventory group
+
+# --- Container 啟動設定 ---
+container_env:
+  TZ: "Asia/Taipei"
+  LOG_LEVEL: "info"
+  # APP_ENV: "production"
+  # DB_HOST: "{{ cluster_domain }}"
+
+container_volumes:
+  - "/data/{{ service_name }}:/app/data"
+  - "/etc/{{ service_name }}/config:/app/config:ro"
+
+container_ports:
+  - "{{ service_port }}:{{ service_port }}"
+
+# --- 設定檔路徑（部署到節點上的路徑）---
+config_dest_dir: "/etc/{{ service_name }}/config"

@@ -1,0 +1,35 @@
+---
+# =============================================================================
+# global/define_procedure.yaml
+# 用途：定義服務升級順序與參數
+#       run.sh 讀取此檔決定執行順序；rollback 以反向順序執行
+# 產生/維護者：CI 人員或各專案發佈人員
+# 何時更新：每次 release，依服務相依性調整順序
+#
+# 欄位說明：
+#   name        服務目錄名稱（對應 ./{name}/upgrade.yaml）
+#   is_required 若為 true，此服務失敗時自動 rollback 所有已完成服務並中止
+#   vars        傳入該服務 playbook 的額外參數（可選）
+# =============================================================================
+
+upgrade:
+
+  # 第 1 個升級：storage（基礎服務，其他服務依賴）
+  - name: storage
+    is_required: true
+    vars:
+      storage_replicas: 3
+      storage_retention_days: 30
+
+  # 第 2 個升級：fixo-web（依賴 storage 正常運作）
+  - name: fixo-web
+    is_required: true
+    vars:
+      web_replicas: 2
+      web_port: 8080
+
+  # 範例：非必要服務，失敗不中止整體升級
+  # - name: analytics
+  #   is_required: false
+  #   vars:
+  #     analytics_port: 9090

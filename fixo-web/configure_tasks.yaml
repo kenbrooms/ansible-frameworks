@@ -1,0 +1,18 @@
+---
+# fixo-web/configure_tasks.yaml — 設定 tasks，供 upgrade.yaml include_tasks 使用
+
+- name: "Config | 確認設定目錄存在"
+  ansible.builtin.file:
+    path: "{{ config_dest_dir }}"
+    state: directory
+    mode: "0755"
+    owner: "{{ deploy_user }}"
+  become: true
+
+- name: "Config | 部署 config.yaml"
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/config/config.yaml"
+    dest: "{{ config_dest_dir }}/config.yaml"
+    owner: "{{ deploy_user }}"
+    mode: "0640"
+  become: true

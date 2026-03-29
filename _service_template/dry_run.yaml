@@ -1,0 +1,145 @@
+---
+# =============================================================================
+# {service_name}/dry_run.yaml
+# 用途：模擬升級流程，驗證環境與設定，不做任何實際異動
+#       run.sh dry_run 呼叫此檔案
+# 產生/維護者：各專案發佈人員
+# 何時更新：升級前驗證項目異動時
+# 輸入：
+#   - ./version              目標版本號
+#   - ./config/config.yaml   服務設定
+#   - global/variables.yaml  全域設定
+# 輸出：驗證報告（標準輸出），failed_checks 清單
+#
+# 實作要點：
+#   - 只做「讀取/驗證」操作，不做任何寫入或服務異動
+#   - 所有驗證項目以 ansible.builtin.assert 或自訂邏輯呈現結果
+# =============================================================================
+
+- name: "[{service_name}] Dry Run — 升級前驗證"
+  hosts: "{{ service_hosts }}"
+  gather_facts: true
+
+  vars_files:
+    - "{{ playbook_dir }}/../global/variables.yaml"
+    - "{{ playbook_dir }}/config/config.yaml"
+
+  vars:
+    target_version: "{{ lookup('file', playbook_dir + '/version') | trim }}"
+    image_full: "{{ harbor_hub_ip }}/{{ service_image_name }}:{{ target_version }}"
+    dry_run_checks: []
+
+  tasks:
+    # 驗證 1：目標節點可連線
+    - name: "Check | 目標節點可連線"
+      ansible.builtin.ping:
+
+    # 驗證 2：必要變數齊全
+    - name: "Check | 必要變數齊全"
+      ansible.builtin.assert:
+        that:
+          - target_version | length > 0
+          - harbor_hub_ip is defined
+          - service_image_name is defined
+          - service_container_name is defined
+          - service_port is defined
+        fail_msg: "缺少必要變數，請確認 config/config.yaml 與 global/variables.yaml"
+        success_msg: "所有必要變數已定義 ✓"
+
+    # 驗證 3：版本格式正確（格式：X.Y.Z）
+    - name: "Check | 版本格式正確"
+      ansible.builtin.assert:
+        that: target_version is match('^[0-9]+\.[0-9]+\.[0-9]+.*$')
+        fail_msg: "版本格式不正確：{{ target_version }}（預期格式：X.Y.Z）"
+        success_msg: "版本格式正確：{{ target_version }} ✓"
+
+    # 驗證 4：Harbor Registry 可連線
+    - name: "Check | Harbor Registry 可連線"
+      ansible.builtin.uri:
+        url: "http://{{ harbor_hub_ip }}/api/v2.0/ping"
+        method: GET
+        status_code: 200
+        timeout: 10
+      register: harbor_ping
+      failed_when: false
+
+    - name: "Check | 確認 Harbor 連線結果"
+      ansible.builtin.assert:
+        that: harbor_ping.status == 200
+        fail_msg: "無法連線 Harbor Registry（{{ harbor_hub_ip }}）"
+        success_msg: "Harbor Registry 連線正常 ✓"
+
+    # 驗證 5：目標 image 在 Registry 存在並取得 digest
+    - name: "Check | 取得 image manifest（含 digest）"
+      ansible.builtin.uri:
+        url: "http://{{ harbor_hub_ip }}/api/v2.0/projects/{{ harbor_project }}/repositories/{{ service_image_name | replace('/', '%2F') }}/artifacts/{{ target_version }}"
+        method: GET
+        status_code: [200, 404]
+        timeout: 15
+        return_content: true
+      register: image_manifest
+      failed_when: false
+
+    - name: "Check | 確認 image tag 存在"
+      ansible.builtin.assert:
+        that: image_manifest.status == 200
+        fail_msg: "Image 不存在：{{ image_full }}"
+        success_msg: "Image 存在：{{ image_full }} ✓"
+
+    # 驗證 5b：Image MD5/SHA256 比對（若本地有預期的 digest 檔案）
+    - name: "Check | 讀取預期 image digest（若存在）"
+      ansible.builtin.set_fact:
+        expected_digest: "{{ lookup('file', playbook_dir + '/config/image.digest', errors='ignore') | default('') | trim }}"
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Check | 比對 image digest（SHA256）"
+      ansible.builtin.assert:
+        that: >
+          expected_digest == '' or
+          (image_manifest.json.digest | default('')) == expected_digest
+        fail_msg: >
+          Image digest 不符！
+          預期：{{ expected_digest }}
+          實際：{{ image_manifest.json.digest | default('N/A') }}
+        success_msg: "Image digest 驗證通過 ✓（{{ image_manifest.json.digest | default('未提供') }}）"
+      when: image_manifest.status == 200
+
+    # 驗證 6：磁碟空間充足（至少 5GB）
+    - name: "Check | 取得磁碟使用量"
+      ansible.builtin.shell: df -BG /var/lib/docker | awk 'NR==2{print $4}' | tr -d 'G'
+      register: disk_free_gb
+      changed_when: false
+
+    - name: "Check | 磁碟空間充足（需 >= 5GB）"
+      ansible.builtin.assert:
+        that: disk_free_gb.stdout | int >= 5
+        fail_msg: "磁碟空間不足：剩餘 {{ disk_free_gb.stdout }}GB（最少需要 5GB）"
+        success_msg: "磁碟空間充足：{{ disk_free_gb.stdout }}GB ✓"
+
+    # 驗證 7：設定目錄結構正確
+    - name: "Check | 設定檔存在"
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/config/config.yaml"
+      register: config_stat
+      delegate_to: localhost
+      run_once: true
+
+    - name: "Check | 確認 config/config.yaml 存在"
+      ansible.builtin.assert:
+        that: config_stat.stat.exists
+        fail_msg: "缺少設定檔：{{ playbook_dir }}/config/config.yaml"
+        success_msg: "設定檔存在 ✓"
+      delegate_to: localhost
+      run_once: true
+
+    # 摘要輸出
+    - name: "Dry Run 完成 — 摘要"
+      ansible.builtin.debug:
+        msg:
+          - "=============================="
+          - "  Dry Run 完成：{{ service_name }}"
+          - "  目標版本：{{ target_version }}"
+          - "  目標 Image：{{ image_full }}"
+          - "  目標節點：{{ ansible_host }}"
+          - "=============================="

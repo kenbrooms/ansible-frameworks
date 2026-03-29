@@ -1,0 +1,132 @@
+---
+# =============================================================================
+# {service_name}/configure.yaml
+# 用途：操作各專案的 config file，包含取得(get)、更新(update)、驗證(verify)
+# 產生/維護者：各專案發佈人員
+# 何時更新：服務設定結構異動時
+# 輸入：
+#   - config_action          執行動作：get | update | verify（預設：update）
+#   - ./config/config.yaml   服務設定
+#   - global/variables.yaml  全域設定
+# 輸出：
+#   get    — 顯示節點上目前的設定內容
+#   update — 將 config/config.yaml 部署至所有節點
+#   verify — 比對節點設定與本地 config/config.yaml 是否一致
+#
+# 用法：
+#   ansible-playbook configure.yaml -e "config_action=get"
+#   ansible-playbook configure.yaml -e "config_action=update"
+#   ansible-playbook configure.yaml -e "config_action=verify"
+#   ansible-playbook configure.yaml                            # 預設 update
+#
+# 實作要點：
+#   SRP    — 只負責設定操作，不做服務啟停
+#   冪等性 — update 使用 copy 模組，內容一致時不觸發變更
+# =============================================================================
+
+- name: "[{service_name}] Configure (action={{ config_action | default('update') }})"
+  hosts: "{{ service_hosts }}"
+  gather_facts: false
+
+  vars_files:
+    - "{{ playbook_dir }}/../global/variables.yaml"
+    - "{{ playbook_dir }}/config/config.yaml"
+
+  vars:
+    config_action: "update"    # 預設動作，可由 -e "config_action=get|update|verify" 覆蓋
+    _remote_config: "{{ config_dest_dir }}/config.yaml"
+
+  tasks:
+    # -------------------------------------------------------------------------
+    # GET：顯示節點上目前的設定內容
+    # -------------------------------------------------------------------------
+    - name: "[get] 讀取節點目前設定檔"
+      ansible.builtin.slurp:
+        src: "{{ _remote_config }}"
+      register: remote_config_raw
+      become: true
+      when: config_action == 'get'
+
+    - name: "[get] 顯示設定內容"
+      ansible.builtin.debug:
+        msg: "{{ remote_config_raw.content | b64decode }}"
+      when: config_action == 'get'
+
+    # -------------------------------------------------------------------------
+    # UPDATE：將本地 config/config.yaml 部署至節點
+    # -------------------------------------------------------------------------
+    - name: "[update] 確認設定目錄存在"
+      ansible.builtin.file:
+        path: "{{ config_dest_dir }}"
+        state: directory
+        mode: "0755"
+        owner: "{{ deploy_user }}"
+      become: true
+      when: config_action == 'update'
+
+    - name: "[update] 部署 config.yaml 至節點"
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/config/config.yaml"
+        dest: "{{ _remote_config }}"
+        owner: "{{ deploy_user }}"
+        mode: "0640"
+      become: true
+      when: config_action == 'update'
+      notify: Reload service config
+
+    # 範例：若有 Jinja2 template 設定檔，改用 template 模組
+    # - name: "[update] 部署 app.conf.j2"
+    #   ansible.builtin.template:
+    #     src: "{{ playbook_dir }}/config/app.conf.j2"
+    #     dest: "{{ config_dest_dir }}/app.conf"
+    #     owner: "{{ deploy_user }}"
+    #     mode: "0640"
+    #   become: true
+    #   when: config_action == 'update'
+    #   notify: Reload service config
+
+    # -------------------------------------------------------------------------
+    # VERIFY：比對節點設定與本地 config/config.yaml 是否一致
+    # -------------------------------------------------------------------------
+    - name: "[verify] 讀取節點目前設定檔"
+      ansible.builtin.slurp:
+        src: "{{ _remote_config }}"
+      register: remote_cfg
+      become: true
+      when: config_action == 'verify'
+      failed_when: false
+
+    - name: "[verify] 讀取本地 config.yaml"
+      ansible.builtin.set_fact:
+        local_cfg_content: "{{ lookup('file', playbook_dir + '/config/config.yaml') }}"
+      when: config_action == 'verify'
+      delegate_to: localhost
+      run_once: true
+
+    - name: "[verify] 比對設定一致性"
+      ansible.builtin.assert:
+        that:
+          - remote_cfg.content is defined
+          - (remote_cfg.content | b64decode | trim) == (local_cfg_content | trim)
+        fail_msg: >
+          節點 {{ inventory_hostname }} 的設定與本地不一致！
+          請執行 configure.yaml -e "config_action=update" 更新。
+        success_msg: "節點 {{ inventory_hostname }} 設定一致 ✓"
+      when: config_action == 'verify'
+
+    # -------------------------------------------------------------------------
+    # 未知 action 防護
+    # -------------------------------------------------------------------------
+    - name: "確認 config_action 合法"
+      ansible.builtin.assert:
+        that: config_action in ['get', 'update', 'verify']
+        fail_msg: "config_action 必須為 get / update / verify，目前值：{{ config_action }}"
+      when: config_action not in ['get', 'update', 'verify']
+
+  handlers:
+    - name: Reload service config
+      community.docker.docker_container:
+        name: "{{ service_container_name }}"
+        state: started
+        restart: true
+      # 注意：若服務支援熱重載，改為呼叫 reload API 而非重啟

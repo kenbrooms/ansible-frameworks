@@ -1,0 +1,31 @@
+# Release Notes
+
+- **Release date**: 2026-03-29
+- **Version**: 5.3.0
+- **Owner**: CI
+- **Scope**: global
+
+## Highlights
+- Upgrade workflow support pre/post processing hooks.
+- Added MD5 validation for local images.
+
+## Changes
+### Added
+- `pre_processing.yaml` to run pre-processing function.
+- `post_processing.yaml` to run post-processing function.
+
+### Changed
+- `define_procedure.yaml` to define upgrade order by service dependencies.
+
+### Fixed
+- Diagnostic step now validates image MD5 before upgrade.
+
+## Impact / Risk
+- Changes affect upgrade order. Validate in staging before production.
+
+## Rollback
+- Use `run.sh rollback` to rollback to previous version.
+
+## References
+- Commit: <hash>
+- Ticket: <id>

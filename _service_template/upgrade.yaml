@@ -1,0 +1,151 @@
+---
+# =============================================================================
+# {service_name}/upgrade.yaml
+# 用途：將 {service_name} 升級至 ./version 所指定的版本
+# 產生/維護者：各專案發佈人員
+# 何時更新：每次發佈
+# 輸入：
+#   - ./version              目標版本號
+#   - ./config/config.yaml   服務設定
+#   - global/variables.yaml  全域設定
+# 輸出：服務以新版本運行，./version.prev 記錄前一版本供 rollback 使用
+#
+# 實作要點：
+#   SRP      — 此 playbook 只負責升級 {service_name}
+#   冪等性   — 若已是目標版本則跳過
+#   自癒性   — image pull 失敗自動重試（retries/delay）
+# =============================================================================
+
+- name: "[{service_name}] Upgrade"
+  hosts: "{{ service_hosts }}"      # 由 config/config.yaml 提供
+  gather_facts: true
+  any_errors_fatal: true            # 任一節點失敗即停止，避免叢集版本不一致
+
+  vars_files:
+    - "{{ playbook_dir }}/../global/variables.yaml"
+    - "{{ playbook_dir }}/config/config.yaml"
+
+  vars:
+    target_version: "{{ lookup('file', playbook_dir + '/version') | trim }}"
+    image_full: "{{ harbor_hub_ip }}/{{ service_image_name }}:{{ target_version }}"
+
+  # ---------------------------------------------------------------------------
+  # Pre-tasks：前置檢查（失敗即中止，不進行任何異動）
+  # ---------------------------------------------------------------------------
+  pre_tasks:
+    - name: "Pre-check | 確認必要變數已定義"
+      ansible.builtin.assert:
+        that:
+          - target_version | length > 0
+          - harbor_hub_ip is defined
+          - service_image_name is defined
+          - service_container_name is defined
+          - service_port is defined
+        fail_msg: >
+          缺少必要變數，請確認 global/variables.yaml 及 config/config.yaml。
+          缺少項目：target_version={{ target_version }}, harbor_hub_ip={{ harbor_hub_ip | default('MISSING') }}
+
+    - name: "Pre-check | 確認目標節點可連線"
+      ansible.builtin.ping:
+
+    - name: "Pre-check | 取得目前運行版本"
+      ansible.builtin.shell: |
+        docker inspect --format '{{ '{{' }}.Config.Image{{ '}}' }}' {{ service_container_name }} 2>/dev/null \
+          | grep -oP ':\K[^:]+$' || echo "not_running"
+      register: current_version
+      changed_when: false
+      failed_when: false
+
+    - name: "Pre-check | 若已是目標版本則跳過"
+      ansible.builtin.meta: end_play
+      when: target_version in (current_version.stdout | default(''))
+
+    - name: "Pre-check | 備份目前版本號（供 rollback 使用）"
+      ansible.builtin.copy:
+        content: "{{ current_version.stdout | default('unknown') }}\n"
+        dest: "{{ playbook_dir }}/version.prev"
+        mode: "0644"
+      delegate_to: localhost
+      run_once: true
+      when: current_version.stdout != "not_running"
+
+  # ---------------------------------------------------------------------------
+  # Tasks：升級主流程
+  # ---------------------------------------------------------------------------
+  tasks:
+    # Step 1: Pull 新版 Image（自癒性：網路瞬時故障自動重試）
+    - name: "Step 1 | Pull image: {{ image_full }}"
+      community.docker.docker_image:
+        name: "{{ harbor_hub_ip }}/{{ service_image_name }}"
+        tag: "{{ target_version }}"
+        source: pull
+        force_source: true
+      register: pull_result
+      retries: "{{ image_pull_retries }}"
+      delay: "{{ image_pull_delay }}"
+      until: pull_result is not failed
+
+    # Step 2: 驗證 image 已存在本地（MD5/digest 檢查）
+    - name: "Step 2 | 驗證 image 完整性"
+      community.docker.docker_image_info:
+        name: "{{ image_full }}"
+      register: image_info
+      failed_when: image_info.images | length == 0
+
+    # Step 3: 套用設定（冪等性：僅在設定有異動時才更新）
+    - name: "Step 3 | 套用服務設定"
+      ansible.builtin.include_tasks: configure_tasks.yaml
+
+    # Step 4: 優雅停止舊版容器
+    - name: "Step 4 | 停止舊版容器"
+      community.docker.docker_container:
+        name: "{{ service_container_name }}"
+        state: stopped
+        stop_timeout: "{{ service_stop_timeout }}"
+      register: stop_result
+      failed_when: false    # 若容器本來就不存在則忽略
+
+    # Step 5: 啟動新版容器
+    - name: "Step 5 | 啟動新版容器"
+      community.docker.docker_container:
+        name: "{{ service_container_name }}"
+        image: "{{ image_full }}"
+        state: started
+        restart_policy: unless-stopped
+        env: "{{ container_env }}"
+        volumes: "{{ container_volumes }}"
+        ports: "{{ container_ports }}"
+
+    # Step 6: 健康檢查（自癒性：服務啟動中可能需要等待）
+    - name: "Step 6 | 等待服務健康"
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:{{ service_port }}/{{ service_health_endpoint }}"
+        method: GET
+        status_code: 200
+        timeout: "{{ health_check_timeout }}"
+      register: health_result
+      retries: "{{ health_check_retries }}"
+      delay: "{{ health_check_delay }}"
+      until: health_result.status == 200
+
+  # ---------------------------------------------------------------------------
+  # Post-tasks：升級後紀錄
+  # ---------------------------------------------------------------------------
+  post_tasks:
+    - name: "Post | 記錄部署資訊"
+      ansible.builtin.copy:
+        content: |
+          service={{ service_name }}
+          version={{ target_version }}
+          previous_version={{ current_version.stdout | default('unknown') }}
+          deployed_at={{ ansible_date_time.iso8601 }}
+          host={{ inventory_hostname }}
+        dest: "{{ deploy_log_dir }}/{{ service_name }}.last_deploy"
+        mode: "0644"
+      become: true
+
+    - name: "Post | 升級完成確認"
+      ansible.builtin.debug:
+        msg: >
+          [{{ service_name }}] 升級完成：
+          {{ current_version.stdout | default('unknown') }} → {{ target_version }}

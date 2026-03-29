@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(chmod:*)",
+      "Bash(bash -n /home/baron/ansible-frameworks/run.sh)"
+    ]
+  }
+}

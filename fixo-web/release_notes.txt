@@ -1,0 +1,16 @@
+# Release Notes — fixo-web
+
+- **Release date**: 2026-03-29
+- **Version**: 5.3.0
+- **Owner**: Web Team
+- **Scope**: fixo-web
+
+## Changes
+### Added
+- 新增使用者儀表板頁面
+
+### Fixed
+- 修正 Safari 下 CSS 排版問題
+
+## Rollback
+- 執行 `./run.sh rollback --service=fixo-web`

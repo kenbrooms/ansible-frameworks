@@ -1,0 +1,68 @@
+---
+# storage/dry_run.yaml — Storage 升級前驗證
+
+- name: "[storage] Dry Run"
+  hosts: "{{ service_hosts }}"
+  gather_facts: true
+
+  vars_files:
+    - "{{ playbook_dir }}/../global/variables.yaml"
+    - "{{ playbook_dir }}/config/config.yaml"
+
+  vars:
+    target_version: "{{ lookup('file', playbook_dir + '/version') | trim }}"
+    image_full: "{{ harbor_hub_ip }}/{{ service_image_name }}:{{ target_version }}"
+
+  tasks:
+    - name: "Check | 節點可連線"
+      ansible.builtin.ping:
+
+    - name: "Check | 必要變數齊全"
+      ansible.builtin.assert:
+        that:
+          - target_version | length > 0
+          - harbor_hub_ip is defined
+          - service_image_name is defined
+        fail_msg: "缺少必要變數"
+        success_msg: "必要變數齊全 ✓"
+
+    - name: "Check | Harbor Registry 可連線"
+      ansible.builtin.uri:
+        url: "http://{{ harbor_hub_ip }}/api/v2.0/ping"
+        method: GET
+        status_code: 200
+        timeout: 10
+      register: harbor_ping
+      failed_when: false
+
+    - name: "Check | 確認 Harbor 連線"
+      ansible.builtin.assert:
+        that: harbor_ping.status == 200
+        fail_msg: "無法連線 Harbor（{{ harbor_hub_ip }}）"
+        success_msg: "Harbor 連線正常 ✓"
+
+    - name: "Check | 磁碟空間充足"
+      ansible.builtin.shell: df -BG /data | awk 'NR==2{print $4}' | tr -d 'G'
+      register: disk_free
+      changed_when: false
+
+    - name: "Check | 確認 /data 剩餘 >= 10GB（storage 需求較大）"
+      ansible.builtin.assert:
+        that: disk_free.stdout | int >= 10
+        fail_msg: "/data 磁碟空間不足：{{ disk_free.stdout }}GB（需 >= 10GB）"
+        success_msg: "/data 磁碟充足：{{ disk_free.stdout }}GB ✓"
+
+    - name: "Check | 現有容器狀態"
+      community.docker.docker_container_info:
+        name: "{{ service_container_name }}"
+      register: container_info
+      failed_when: false
+
+    - name: "Dry Run 摘要"
+      ansible.builtin.debug:
+        msg:
+          - "service  : {{ service_name }}"
+          - "target   : {{ target_version }}"
+          - "image    : {{ image_full }}"
+          - "node     : {{ inventory_hostname }} ({{ ansible_host }})"
+          - "current  : {{ container_info.container.Config.Image | default('not_running') }}"

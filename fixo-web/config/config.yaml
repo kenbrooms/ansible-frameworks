@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# fixo-web/config/config.yaml — fixo-web 服務設定
+# =============================================================================
+
+service_name: "fixo-web"
+service_container_name: "fixo-web"
+service_image_name: "cluster-services/fixo-web"
+service_port: 8080
+service_health_endpoint: "api/health"
+service_hosts: "fixo_web_nodes"
+
+container_env:
+  TZ: "Asia/Taipei"
+  NODE_ENV: "production"
+  PORT: "8080"
+  STORAGE_URL: "http://storage.cluster.local:9000"
+  LOG_LEVEL: "info"
+
+container_volumes:
+  - "/etc/fixo-web/config:/app/config:ro"
+  - "/var/log/fixo-web:/app/logs"
+
+container_ports:
+  - "8080:8080"
+
+config_dest_dir: "/etc/fixo-web/config"
+
+# fixo-web 專用設定
+web_replicas: 2
+web_max_memory: "512m"
+web_cpu_limit: "1.0"

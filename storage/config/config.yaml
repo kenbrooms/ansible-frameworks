@@ -1,0 +1,33 @@
+---
+# =============================================================================
+# storage/config/config.yaml — Storage 服務設定
+# =============================================================================
+
+service_name: "storage"
+service_container_name: "storage"
+service_image_name: "cluster-services/storage"
+service_port: 9000
+service_health_endpoint: "minio/health/live"
+service_hosts: "storage_nodes"
+
+container_env:
+  TZ: "Asia/Taipei"
+  MINIO_ROOT_USER: "admin"
+  MINIO_ROOT_PASSWORD: "{{ vault_storage_password }}"    # 使用 Ansible Vault 加密
+  MINIO_VOLUMES: "/data"
+  MINIO_SITE_REGION: "ap-east-1"
+
+container_volumes:
+  - "/data/storage:/data"
+  - "/etc/storage/config:/etc/config:ro"
+
+container_ports:
+  - "9000:9000"
+  - "9001:9001"    # Console UI
+
+config_dest_dir: "/etc/storage/config"
+
+# Storage 專用設定
+storage_replicas: 3
+storage_retention_days: 30
+storage_data_path: "/data/storage"
